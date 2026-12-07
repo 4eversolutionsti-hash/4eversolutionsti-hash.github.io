@@ -1,1 +1,14 @@
-[]
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "co.cuatroever.clientes.tiendaprueba",
+      "sha256_cert_fingerprints": [
+        "9B:3E:5B:AE:98:B4:86:37:D6:1A:11:A5:BB:7E:F0:05:51:0E:61:F3:E5:7C:10:79:DA:93:CA:AA:42:6D:99:14"
+      ]
+    }
+  }
+]
