@@ -1,0 +1,32 @@
+# Se corre UNA sola vez: crea la llave con la que se firman todas las apps de los clientes.
+# Antes: en Settings › Secrets and variables › Actions crea el secreto FIRMA_CLAVE (mínimo 20 caracteres) y guárdalo también en un lugar seguro.
+name: 1 · Crear llave de firma (una sola vez)
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  llave:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Revisar
+        env:
+          FIRMA_CLAVE: ${{ secrets.FIRMA_CLAVE }}
+        run: |
+          if [ -f .firma/llave.p12.enc ]; then echo "::error::La llave ya existe. No se crea otra (las apps instaladas dejarían de actualizarse)."; exit 1; fi
+          if [ ${#FIRMA_CLAVE} -lt 20 ]; then echo "::error::Crea el secreto FIRMA_CLAVE con mínimo 20 caracteres."; exit 1; fi
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Crear y guardar cifrada
+        env:
+          FIRMA_CLAVE: ${{ secrets.FIRMA_CLAVE }}
+        run: |
+          keytool -genkeypair -storetype PKCS12 -keystore /tmp/llave.p12 -alias cuatroever -keyalg RSA -keysize 3072 -validity 12000 \
+            -storepass:env FIRMA_CLAVE -keypass:env FIRMA_CLAVE -dname "CN=4EVER SOLUTIONS TI, O=4EVER SOLUTIONS TI, C=CO"
+          mkdir -p .firma
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in /tmp/llave.p12 -out .firma/llave.p12.enc -pass env:FIRMA_CLAVE
+          keytool -list -v -keystore /tmp/llave.p12 -storepass:env FIRMA_CLAVE -alias cuatroever | grep -m1 "SHA256:" | sed 's/.*SHA256: *//' > .firma/huella.txt
+          rm -f /tmp/llave.p12
+          echo "Huella: $(cat .firma/huella.txt)"
+          git config user.name "fabrica-4ever"; git config user.email "fabrica@users.noreply.github.com"
+          git add .firma && git commit -m "Llave de firma de las apps" && git push
