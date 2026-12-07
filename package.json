@@ -1,0 +1,9 @@
+{
+  "name": "fabrica-apps-4ever",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@bubblewrap/core": "1.28.1",
+    "sharp": "^0.33.5"
+  }
+}
