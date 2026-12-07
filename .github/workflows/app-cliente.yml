@@ -1,0 +1,84 @@
+# Crea o actualiza la app de un cliente: página instalable + APK de Android firmado.
+name: 2 · App de un cliente
+on:
+  workflow_dispatch:
+    inputs:
+      negocio:
+        description: 'Código del cliente (el mismo de ?negocio=)'
+        required: true
+      corto:
+        description: 'Nombre corto bajo el ícono (opcional, máx. 14 letras)'
+        required: false
+      apk:
+        description: 'Generar también el APK de Android'
+        type: boolean
+        default: true
+permissions:
+  contents: write
+concurrency: fabrica
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Dependencias
+        run: npm install --no-audit --no-fund
+      - name: Página instalable (logo, nombre y colores del sistema)
+        id: gen
+        env:
+          NEG: ${{ inputs.negocio }}
+          CORTO: ${{ inputs.corto }}
+        run: |
+          NEG=$(echo "$NEG" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')
+          echo "neg=$NEG" >> "$GITHUB_OUTPUT"
+          node tools/generar.mjs "$NEG" "$CORTO"
+      - name: Publicar página
+        run: |
+          git config user.name "fabrica-4ever"; git config user.email "fabrica@users.noreply.github.com"
+          git add c .well-known
+          git commit -m "App de ${{ steps.gen.outputs.neg }}" || echo "Sin cambios"
+          git pull --rebase && git push
+      - uses: actions/setup-java@v4
+        if: inputs.apk
+        with: { distribution: temurin, java-version: '17' }
+      - name: Proyecto Android
+        if: inputs.apk
+        run: |
+          test -f .firma/llave.p12.enc || { echo "::error::Primero corre «1 · Crear llave de firma»."; exit 1; }
+          (python3 -m http.server 8099 >/dev/null 2>&1 &) ; sleep 2
+          node tools/apk.mjs "${{ steps.gen.outputs.neg }}" "${{ github.repository_owner }}.github.io" http://127.0.0.1:8099 build/twa
+      - name: Compilar y firmar APK
+        if: inputs.apk
+        env:
+          FIRMA_CLAVE: ${{ secrets.FIRMA_CLAVE }}
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" >/dev/null
+          cd build/twa && chmod +x gradlew && ./gradlew assembleRelease --no-daemon -q
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$GITHUB_WORKSPACE/.firma/llave.p12.enc" -out /tmp/llave.p12 -pass env:FIRMA_CLAVE
+          "$BT/zipalign" -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk /tmp/alineado.apk
+          "$BT/apksigner" sign --ks /tmp/llave.p12 --ks-type PKCS12 --ks-key-alias cuatroever --ks-pass env:FIRMA_CLAVE --key-pass env:FIRMA_CLAVE \
+            --out "$GITHUB_WORKSPACE/${{ steps.gen.outputs.neg }}.apk" /tmp/alineado.apk
+          rm -f /tmp/llave.p12
+          "$BT/apksigner" verify "$GITHUB_WORKSPACE/${{ steps.gen.outputs.neg }}.apk"
+      - name: Dejar el APK para descargar
+        if: inputs.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N="${{ steps.gen.outputs.neg }}"; T="app-$N"
+          gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --title "App de $N" --notes "APK de Android del sistema de $N. Se reemplaza cada vez que se regenera."
+          gh release upload "$T" "$N.apk" --clobber
+      - name: Enlaces
+        run: |
+          N="${{ steps.gen.outputs.neg }}"; O="${{ github.repository_owner }}"
+          {
+            echo "## ✅ App de \`$N\` lista"
+            echo "- Página instalable: https://$O.github.io/c/$N/ (tarda 1–2 min en publicarse)"
+            if [ "${{ inputs.apk }}" = "true" ]; then echo "- APK Android: https://github.com/${{ github.repository }}/releases/download/app-$N/$N.apk"; fi
+            echo ""
+            echo "En el panel de clientes marca **Ya tiene app** para que el sistema muestre estos enlaces."
+          } >> "$GITHUB_STEP_SUMMARY"
